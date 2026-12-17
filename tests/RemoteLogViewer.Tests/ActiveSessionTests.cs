@@ -157,6 +157,34 @@ public class ActiveSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Date_range_reads_every_day_whole_in_order_then_tails_the_last()
+    {
+        if (Share == null) return;
+
+        var root = Path.Combine(Path.GetTempPath(), $"rlv-{Guid.NewGuid()}");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "log.2026_01_01.log"), "INFO a1\nINFO a2\nINFO a3\nINFO a4\n");
+        // 2026-01-02 missing
+        File.WriteAllText(Path.Combine(root, "log.2026_01_03.log"), "INFO c1\nINFO c2\nINFO c3\nINFO c4\n");
+        var config = new SessionConfig { Name = "local", SharePath = Share!, FilePath = root[3..] + @"\log.{date:yyyy_MM_dd}.log", TailLines = 3 };
+        var now = new DateTime(2026, 1, 3);
+        var s = new ActiveSession(config, now, () => now, new DateTime(2026, 1, 1));
+        Assert.Equal("local · 2026-01-01 → 2026-01-03", s.DisplayName);
+        s.Start();
+        try
+        {
+            var got = await Collect(s, 11);
+            Assert.Equal(["— 2026-01-01 —", "INFO a1", "INFO a2", "INFO a3", "INFO a4", "— 2026-01-02: file non trovato —",
+                          "— 2026-01-03 —", "INFO c1", "INFO c2", "INFO c3", "INFO c4"], got.Select(l => l.Text)); // whole, not TailLines
+            Assert.True(got.Where(l => !l.IsMarker).All(l => l.IsHistory));
+            File.AppendAllText(Path.Combine(root, "log.2026_01_03.log"), "INFO c5\n");
+            Assert.Equal("INFO c5", Assert.Single(await Collect(s, 1, 2000)).Text);
+            Assert.False(s.CanLoadOlder);
+        }
+        finally { s.Stop(); await Task.Delay(700); Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Undated_current_file_keeps_tailing_across_midnight()
     {
         if (Share == null) return;

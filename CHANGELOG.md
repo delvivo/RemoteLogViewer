@@ -2,6 +2,16 @@
 
 All notable changes to Remote Log Viewer. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Several days in one tab**: in the date calendar, Shift+click or drag selects a range of days. The tab reads every day's file whole, in order (a `— yyyy-MM-dd —` line before each day, missing days skipped with a note), then tails the last day (following today across midnight when the range ends today). The tab title shows both dates and the range is restored with the workspace. *▲ Previous* / *⏫ All* are disabled in a range.
+
+### Changed
+
+- **Date calendar**: days without a log file are greyed out instead of crossed out, so a range can span them; they can be picked (the session waits for the file).
+
 ## [1.5.0] - 2026-11-19
 
 ### Added

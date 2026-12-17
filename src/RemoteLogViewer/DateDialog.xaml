@@ -5,8 +5,8 @@
         Width="480" SizeToContent="Height" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
     <StackPanel Margin="12">
-        <Label Content="{local:T '_Data del log'}" Target="{Binding ElementName=Cal}" Padding="0,0,0,4" />
-        <Calendar x:Name="Cal" HorizontalAlignment="Left" SelectionMode="SingleDate"
+        <Label Content="{local:T '_Data del log (Maiusc+clic o trascina per un intervallo)'}" Target="{Binding ElementName=Cal}" Padding="0,0,0,4" />
+        <Calendar x:Name="Cal" HorizontalAlignment="Left" SelectionMode="SingleRange"
                   SelectedDatesChanged="Cal_SelectedDatesChanged" DisplayDateChanged="Cal_DisplayDateChanged"
                   DisplayModeChanged="Cal_DisplayModeChanged" PreviewMouseUp="Cal_PreviewMouseUp" />
         <TextBlock x:Name="Status" Foreground="Gray" TextWrapping="Wrap" Margin="0,4,0,0" />
