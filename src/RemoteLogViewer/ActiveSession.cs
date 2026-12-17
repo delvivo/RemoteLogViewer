@@ -8,17 +8,19 @@ public enum SessionState { Connecting, Running, Waiting, Reconnecting, Error, St
 /// Runtime of one session: connect share → tail → poll every 500 ms, reconnect every 5 s on I/O errors.
 /// Lines go to Pending (background thread); the UI drains it in batches.
 /// `date` resolves `{date:…}` placeholders; a session started on today follows the new day's file after midnight.
-public class ActiveSession(SessionConfig config, DateTime? date = null, Func<DateTime>? today = null)
+/// `from` (earlier than `date`) opens a range: every day's file from `from` to `date` is read whole, in order, in the same tab.
+public class ActiveSession(SessionConfig config, DateTime? date = null, Func<DateTime>? today = null, DateTime? from = null)
 {
     private readonly Func<DateTime> _today = today ?? (() => DateTime.Today);
     private readonly LineRules _rules = new(config); // built once: compiled regexes
 
     public SessionConfig Config { get; } = config;
     public DateTime? Date { get; private set; } = date?.Date;
+    public DateTime? From { get; } = date != null && from?.Date < date.Value.Date ? from.Value.Date : null; // first day of a range, else null
     public bool FollowToday { get; } = date != null && date.Value.Date == (today ?? (() => DateTime.Today))().Date;
     public string? Alias { get; set; } // tab name chosen by the user for this open tab (not stored); null = the session's name
     public string Label => Alias ?? Config.Name;
-    public string DisplayName => Date is { } d ? $"{Label} · {d:yyyy-MM-dd}" : Label;
+    public string DisplayName => Date is not { } d ? Label : From is { } f ? $"{Label} · {f:yyyy-MM-dd} → {d:yyyy-MM-dd}" : $"{Label} · {d:yyyy-MM-dd}";
     public string Path => Date is { } d ? Config.ResolvePath(d, _today()) : Config.FullPath;
     public ConcurrentQueue<LogLine> Pending { get; } = new();
     public ConcurrentQueue<List<LogLine>> Older { get; } = new(); // blocks of earlier lines, to put at the top
@@ -26,6 +28,7 @@ public class ActiveSession(SessionConfig config, DateTime? date = null, Func<Dat
     public bool IsArchive => LogTailer.IsArchive(Path); // .gz: read once, read-only, no tail
     public bool ArchiveLoaded { get; private set; }     // a restart would only add the same lines again
     public const int ArchiveMaxLines = 100_000;         // same as the view buffer
+    public const int DayMaxLines = 100_000;             // a range day (or a new day) is read from the start, capped like the view buffer
     public SessionState State { get; private set; } = SessionState.Stopped;
     public string StatusText => _statusArgs.Length == 0 ? L.T(_statusKey) : L.F(_statusKey, _statusArgs); // localized when read, so a language switch shows at once
     private string _statusKey = "Ferma";
@@ -36,6 +39,7 @@ public class ActiveSession(SessionConfig config, DateTime? date = null, Func<Dat
     private LogLevel _last;
     private volatile bool _canLoadOlder;
     private int _olderRequest;
+    private DateTime? _nextDay = date != null && from?.Date < date.Value.Date ? from.Value.Date : null; // next range day still to read
 
     /// Ask the loop (which owns the tailer) to read n lines before the oldest one read so far.
     public void RequestOlder(int n) => Interlocked.Exchange(ref _olderRequest, n);
@@ -60,7 +64,8 @@ public class ActiveSession(SessionConfig config, DateTime? date = null, Func<Dat
         var share = Config.SharePath;
         var connected = false;
         var everRead = false;
-        var fromStart = false;
+        var fromStart = false; // a new day: read whole, lines are new
+        var wholeDay = false;  // last day of a range: read whole, as history
         LogTailer? tailer = null;
 
         while (!ct.IsCancellationRequested)
@@ -73,6 +78,22 @@ public class ActiveSession(SessionConfig config, DateTime? date = null, Func<Dat
                     Set(everRead ? SessionState.Reconnecting : SessionState.Connecting, everRead ? "Riconnessione…" : "Connessione…");
                     if (!Config.IsLocal) SmbConnection.Connect(share, Config.UserName, SessionStore.Unprotect(Config.ProtectedPassword));
                     connected = true;
+                }
+                if (_nextDay != null)
+                {
+                    // Range: earlier days first, whole, as history. A day advances only once emitted, so a failure retries just that day.
+                    for (var day = _nextDay.Value; day < Date; day = day.AddDays(1), _nextDay = day)
+                    {
+                        var p = Config.ResolvePath(day, _today());
+                        if (!LogTailer.Exists(p)) { Marker(L.F("— {0:yyyy-MM-dd}: file non trovato —", day)); continue; }
+                        Marker(L.F("— {0:yyyy-MM-dd} —", day));
+                        Emit(LogTailer.IsArchive(p)
+                            ? LogTailer.ReadArchive(LogTailer.Parts(p), Config.Encoding, DayMaxLines, out _)
+                            : new LogTailer(p, Config.Encoding).ReadTail(DayMaxLines), history: true);
+                    }
+                    Marker(L.F("— {0:yyyy-MM-dd} —", Date!.Value));
+                    _nextDay = null;
+                    wholeDay = true;
                 }
                 if (IsArchive)
                 {
@@ -97,10 +118,10 @@ public class ActiveSession(SessionConfig config, DateTime? date = null, Func<Dat
                 if (tailer == null)
                 {
                     var t = new LogTailer(Path, Config.Encoding);
-                    Emit(t.ReadTail(fromStart ? 100_000 : Config.TailLines), history: !fromStart); // a new day's lines are new
+                    Emit(t.ReadTail(fromStart || wholeDay ? DayMaxLines : Config.TailLines), history: !fromStart); // a new day's lines are new
                     tailer = t;
                     everRead = true;
-                    fromStart = false;
+                    fromStart = wholeDay = false;
                 }
                 else
                 {
@@ -115,7 +136,7 @@ public class ActiveSession(SessionConfig config, DateTime? date = null, Func<Dat
                     Emit(lines, history: false);
                 }
                 Set(SessionState.Running, "Attiva");
-                SetCanLoadOlder(tailer.HasOlder);
+                SetCanLoadOlder(tailer.HasOlder && From == null); // in a range, older lines of the last file would land above the earlier days
             }
             catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException && connected)
             {

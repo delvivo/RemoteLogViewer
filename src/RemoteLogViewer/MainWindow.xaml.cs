@@ -388,19 +388,19 @@ public partial class MainWindow : Window
 
     private void Open(SessionConfig config)
     {
-        DateTime? date = null;
+        DateTime? date = null, from = null;
         if (DatePath.Has(config.FilePath))
         {
             var dlg = new DateDialog(config.WithCredential(_tree.Credentials)) { Owner = this };
             if (dlg.ShowDialog() != true) return;
-            date = dlg.SelectedDate;
+            (date, from) = (dlg.SelectedDate, dlg.From);
         }
-        Open(config, date);
+        Open(config, date, from);
     }
 
-    private void Open(SessionConfig config, DateTime? date)
+    private void Open(SessionConfig config, DateTime? date, DateTime? from = null)
     {
-        var session = new ActiveSession(config.WithCredential(_tree.Credentials), date); // clone: later edits don't touch a running session
+        var session = new ActiveSession(config.WithCredential(_tree.Credentials), date, from: from); // clone: later edits don't touch a running session
         var view = new LogView(session);
         view.ExplainRequested += Explain; // dies with the view: no unsubscribe needed
         var dot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 5, 0), Fill = view.StatusBrush };
@@ -728,7 +728,9 @@ public partial class MainWindow : Window
             }
             if (_tree.Sessions.FirstOrDefault(s => s.Id == t.SessionId) is not { } config) continue; // deleted meanwhile
             DateTime? date = !DatePath.Has(config.FilePath) ? null : t.FollowToday ? DateTime.Today : t.Date ?? DateTime.Today;
-            Open(config, date);
+            // a range that followed today keeps its length, so it does not grow day after day
+            DateTime? from = date == null || t.From == null || t.Date == null ? null : date.Value - (t.Date.Value - t.From.Value);
+            Open(config, date, from);
         }
         SideBySideButton.IsChecked = ws.SideBySide;
         if (ws.Selected >= 0 && ws.Selected < Tabs.Items.Count) Tabs.SelectedIndex = ws.Selected;
@@ -742,7 +744,7 @@ public partial class MainWindow : Window
         {
             Tabs = views.Select(v => v.Session.Config.IsLocal
                 ? new OpenTab { LocalPath = v.Session.Config.FilePath }
-                : new OpenTab { SessionId = v.Session.Config.Id, Date = v.Session.Date, FollowToday = v.Session.FollowToday }).ToList(),
+                : new OpenTab { SessionId = v.Session.Config.Id, Date = v.Session.Date, From = v.Session.From, FollowToday = v.Session.FollowToday }).ToList(),
             Selected = selected,
             SideBySide = SideBySideButton.IsChecked == true,
         };
